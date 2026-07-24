@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="deflix_red">#FFDC3545</color>
+    <color name="deflix_black">#FF000000</color>
+    <color name="deflix_dark_bg">#FF121212</color>
+    <color name="deflix_dark_surface">#FF1E1E1E</color>
+    <color name="deflix_dark_surface_variant">#FF2A2A2A</color>
+    <color name="deflix_on_surface">#FFFFFFFF</color>
+    <color name="deflix_on_surface_variant">#FFB3B3B3</color>
+    <color name="deflix_accent">#FFFF4444</color>
+    <color name="deflix_card_bg">#FF1A1A2E</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+    <color name="transparent">#00000000</color>
+    <color name="splash_bg">#FF000000</color>
+</resources>

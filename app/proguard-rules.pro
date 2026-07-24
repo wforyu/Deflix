@@ -1,0 +1,9 @@
+-keepattributes Signature
+-keepattributes *Annotation*
+-keep class com.deflix.app.data.model.** { *; }
+-keep class org.jsoup.** { *; }
+-dontwarn org.jsoup.**
+-keep class okhttp3.** { *; }
+-dontwarn okhttp3.**
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
