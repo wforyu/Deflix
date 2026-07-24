@@ -79,10 +79,7 @@ fun DetailScreen(detailUrl: String, navController: NavController) {
                     ScraperClient.parseDetail(baseUrl, detailUrl)
                 }
                 detail = data
-
-                if (data.episodes.isNotEmpty()) {
-                    episodes = data.episodes
-                }
+                episodes = data.episodes
 
                 var tokens = data.tokens
                 Log.d("DetailScreen", "Detail loaded: title='${data.title}', episodes=${data.episodes.size}, tokens: movieId=${tokens.movieId}, c=${tokens.c}, ver=${tokens.ver}")
@@ -270,8 +267,9 @@ fun DetailScreen(detailUrl: String, navController: NavController) {
                     if (episodes.isNotEmpty()) {
                         item {
                             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                val isMovie = detail?.mediaType == "movie"
                                 Text(
-                                    text = "Episode",
+                                    text = if (isMovie) "Putar" else "Episode",
                                     color = Red500,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 16.sp
@@ -294,6 +292,31 @@ fun DetailScreen(detailUrl: String, navController: NavController) {
                                     )
                                 }
                             )
+                        }
+                    } else if (isLoadingEpisodes) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                val isMovie = detail?.mediaType == "movie"
+                                Text(
+                                    text = if (isMovie) "Putar" else "Episode",
+                                    color = Red500,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp
+                                )
+                                Spacer(modifier = Modifier.height(16.dp))
+                                CircularProgressIndicator(color = Red500, modifier = Modifier.size(32.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Memuat episode...",
+                                    color = OnSurfaceVariant,
+                                    fontSize = 13.sp
+                                )
+                            }
                         }
                     }
 

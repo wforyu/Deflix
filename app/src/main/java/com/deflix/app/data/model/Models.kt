@@ -20,7 +20,8 @@ data class DetailInfo(
     val genres: List<String> = emptyList(),
     val episodes: List<Episode> = emptyList(),
     val servers: List<Server> = emptyList(),
-    val tokens: PageTokens = PageTokens()
+    val tokens: PageTokens = PageTokens(),
+    val mediaType: String = ""
 )
 
 data class Episode(
@@ -55,7 +56,8 @@ data class Server(
 data class StreamSource(
     val url: String = "",
     val quality: String = "",
-    val type: String = ""
+    val type: String = "",
+    val referer: String = ""
 )
 
 data class WatchHistory(

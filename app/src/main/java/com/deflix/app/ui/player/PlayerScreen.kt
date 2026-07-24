@@ -1,12 +1,14 @@
 package com.deflix.app.ui.player
 
+import android.annotation.SuppressLint
 import android.app.PictureInPictureParams
-import android.content.pm.ActivityInfo
-import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import android.util.Rational
 import android.view.ViewGroup
+import android.webkit.*
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -14,7 +16,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -27,12 +31,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.C
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavController
 import com.deflix.app.data.local.PreferencesManager
@@ -42,12 +49,16 @@ import com.deflix.app.data.model.StreamSource
 import com.deflix.app.data.remote.ScraperClient
 import com.deflix.app.data.model.WatchHistory
 import com.deflix.app.ui.theme.*
-import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private fun isAbyssUrl(url: String): Boolean {
+    return url.contains("abysscdn.com") || url.contains("abyss.to") || url.contains("abyssplayer.com")
+}
+
+@SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
@@ -65,14 +76,25 @@ fun PlayerScreen(
     var detail by remember { mutableStateOf<DetailInfo?>(null) }
     var apiEpisodes by remember { mutableStateOf<List<Episode>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
-    var showControls by remember { mutableStateOf(true) }
     var currentUrl by remember { mutableStateOf("") }
     var autoNext by remember { mutableStateOf(true) }
     var selectedQualityIndex by remember { mutableIntStateOf(0) }
     var currentTokens by remember { mutableStateOf(com.deflix.app.data.model.PageTokens()) }
+    val useWebView = remember { mutableStateOf(false) }
+
+    var currentReferer by remember { mutableStateOf("https://abysscdn.com/") }
 
     val exoPlayer = remember {
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setDefaultRequestProperties(
+                mapOf(
+                    "Referer" to "https://abysscdn.com/",
+                    "Origin" to "https://abysscdn.com",
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                )
+            )
         ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_OFF
@@ -150,7 +172,8 @@ fun PlayerScreen(
                         c = tokens.c,
                         t = tokens.t,
                         ver = tokens.ver,
-                        baseUrl = baseUrl
+                        baseUrl = baseUrl,
+                        context = context
                     )
                 } else if (matchedEp != null) {
                     ScraperClient.getStreamUrlViaApi(
@@ -162,7 +185,8 @@ fun PlayerScreen(
                         c = tokens.c,
                         t = tokens.t,
                         ver = tokens.ver,
-                        baseUrl = baseUrl
+                        baseUrl = baseUrl,
+                        context = context
                     )
                 } else {
                     Log.w("PlayerScreen", "No matching episode found for '$episodeNumber'")
@@ -175,7 +199,8 @@ fun PlayerScreen(
             if (episodeData.isNotEmpty()) {
                 currentUrl = episodeData.first().url
                 selectedQualityIndex = 0
-                Log.d("PlayerScreen", "Playing: ${currentUrl.take(120)}")
+                useWebView.value = isAbyssUrl(currentUrl)
+                Log.d("PlayerScreen", "Playing: ${currentUrl.take(120)}, useWebView=${useWebView.value}")
             } else {
                 Log.w("PlayerScreen", "No stream sources found!")
             }
@@ -189,20 +214,22 @@ fun PlayerScreen(
 
     LaunchedEffect(currentUrl) {
         if (currentUrl.isNotBlank()) {
-            Log.d("PlayerScreen", "Setting media item: ${currentUrl.take(120)}")
-            val mediaItem = if (currentUrl.contains(".m3u8")) {
-                MediaItem.Builder()
-                    .setUri(currentUrl)
-                    .setMimeType(MimeTypes.APPLICATION_M3U8)
-                    .build()
-            } else {
-                MediaItem.fromUri(Uri.parse(currentUrl))
+            useWebView.value = isAbyssUrl(currentUrl)
+            Log.d("PlayerScreen", "Setting media item: ${currentUrl.take(120)}, useWebView=${useWebView.value}")
+            if (!useWebView.value) {
+                val mediaItem = if (currentUrl.contains(".m3u8")) {
+                    MediaItem.Builder()
+                        .setUri(currentUrl)
+                        .setMimeType(MimeTypes.APPLICATION_M3U8)
+                        .build()
+                } else {
+                    MediaItem.fromUri(Uri.parse(currentUrl))
+                }
+                exoPlayer.setMediaItem(mediaItem)
+                exoPlayer.prepare()
+                exoPlayer.play()
             }
-            exoPlayer.setMediaItem(mediaItem)
-            exoPlayer.prepare()
-            exoPlayer.play()
 
-            // Save to watch history
             val watchHistory = WatchHistory(
                 title = detail?.title ?: "",
                 detailUrl = detailUrl,
@@ -218,8 +245,8 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(Unit) {
-        val listener = object : Player.Listener {
+    val playerListener = remember {
+        object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 Log.d("PlayerScreen", "onPlaybackStateChanged: $playbackState")
                 when (playbackState) {
@@ -251,25 +278,26 @@ fun PlayerScreen(
                 Log.e("PlayerScreen", "ExoPlayer error: ${error.message}", error)
             }
         }
-        exoPlayer.addListener(listener)
+    }
+
+    DisposableEffect(Unit) {
+        exoPlayer.addListener(playerListener)
         onDispose {
-            // Save position
             scope.launch {
                 prefs.updateWatchPosition(
                     detailUrl, episodeNumber,
                     exoPlayer.currentPosition, exoPlayer.duration
                 )
             }
-            exoPlayer.removeListener(listener)
+            exoPlayer.removeListener(playerListener)
             exoPlayer.release()
         }
     }
 
-    // Auto-save position periodically
     LaunchedEffect(Unit) {
         while (true) {
             delay(5000)
-            if (exoPlayer.isPlaying) {
+            if (!useWebView.value && exoPlayer.isPlaying) {
                 prefs.updateWatchPosition(
                     detailUrl, episodeNumber,
                     exoPlayer.currentPosition, exoPlayer.duration
@@ -278,38 +306,51 @@ fun PlayerScreen(
         }
     }
 
-    Box(
+    // Immersive mode
+    LaunchedEffect(Unit) {
+        val controller = WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Black)
+            .systemBarsPadding()
     ) {
-        if (isLoading) {
-            CircularProgressIndicator(
-                color = Red500,
-                modifier = Modifier.align(Alignment.Center)
-            )
-        } else {
-            // Video Player
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        player = exoPlayer
-                        useController = true
-                        controllerShowTimeoutMs = 3000
-                        setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-            )
+        // Video player - takes the top portion
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+        ) {
+            if (useWebView.value && currentUrl.isNotBlank()) {
+                AbyssWebView(
+                    url = currentUrl,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            player = exoPlayer
+                            useController = true
+                            controllerShowTimeoutMs = 3000
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
-            // Back button
+            // Back button - inside video area top-left
             IconButton(
                 onClick = { navController.popBackStack() },
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(8.dp)
+                    .statusBarsPadding()
             ) {
                 Icon(
                     Icons.Default.ArrowBack,
@@ -318,90 +359,163 @@ fun PlayerScreen(
                 )
             }
 
-            // Quality selector + PIP + Auto Next controls
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Auto Next toggle
-                IconButton(onClick = {
-                    autoNext = !autoNext
-                    scope.launch { prefs.setAutoNext(autoNext) }
-                }) {
-                    Icon(
-                        if (autoNext) Icons.Default.SkipNext else Icons.Default.SkipNext,
-                        contentDescription = "Auto Next",
-                        tint = if (autoNext) Red500 else OnSurfaceVariant
-                    )
-                }
-
-                // PIP
-                IconButton(onClick = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        val params = PictureInPictureParams.Builder()
-                            .setAspectRatio(Rational(16, 9))
-                            .build()
-                        activity.enterPictureInPictureMode(params)
+            // Auto Next + PIP controls - inside video area top-right
+            if (!useWebView.value) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .statusBarsPadding(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(onClick = {
+                        autoNext = !autoNext
+                        scope.launch { prefs.setAutoNext(autoNext) }
+                    }) {
+                        Icon(
+                            Icons.Default.SkipNext,
+                            contentDescription = "Auto Next",
+                            tint = if (autoNext) Red500 else OnSurfaceVariant
+                        )
                     }
-                }) {
-                    Icon(
-                        Icons.Default.PictureInPictureAlt,
-                        contentDescription = "Picture in Picture",
-                        tint = White
-                    )
+
+                    IconButton(onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            val params = PictureInPictureParams.Builder()
+                                .setAspectRatio(Rational(16, 9))
+                                .build()
+                            activity.enterPictureInPictureMode(params)
+                        }
+                    }) {
+                        Icon(
+                            Icons.Default.PictureInPictureAlt,
+                            contentDescription = "Picture in Picture",
+                            tint = White
+                        )
+                    }
                 }
             }
+        }
 
-            // Bottom info panel
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .background(Black.copy(alpha = 0.7f))
-                    .padding(12.dp)
-            ) {
+        // Info panel - below video, scrollable
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Text(
+                text = detail?.title ?: "",
+                color = White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (detail?.mediaType == "movie") "Film" else "Episode $episodeNumber",
+                color = OnSurfaceVariant,
+                fontSize = 14.sp
+            )
+
+            if (streamSources.size > 1) {
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = detail?.title ?: "",
-                    color = White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
-                Text(
-                    text = "Episode $episodeNumber",
+                    text = "Quality:",
                     color = OnSurfaceVariant,
-                    fontSize = 12.sp
+                    fontSize = 13.sp
                 )
-
-                if (streamSources.size > 1) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Quality:",
-                        color = OnSurfaceVariant,
-                        fontSize = 11.sp
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        itemsIndexed(streamSources) { index, source ->
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (index == selectedQualityIndex) Red500 else DarkSurface3,
-                                modifier = Modifier.clickable {
-                                    selectedQualityIndex = index
-                                    currentUrl = source.url
-                                }
-                            ) {
-                                Text(
-                                    text = source.quality,
-                                    color = White,
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                )
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(streamSources) { index, source ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (index == selectedQualityIndex) Red500 else DarkSurface3,
+                            modifier = Modifier.clickable {
+                                selectedQualityIndex = index
+                                currentUrl = source.url
                             }
+                        ) {
+                            Text(
+                                text = source.quality,
+                                color = White,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun AbyssWebView(
+    url: String,
+    modifier: Modifier = Modifier
+) {
+    val TAG = "AbyssWebView"
+    AndroidView(
+        factory = { ctx ->
+            WebView(ctx).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    allowFileAccess = true
+                    loadWithOverviewMode = true
+                    useWideViewPort = true
+                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    cacheMode = WebSettings.LOAD_DEFAULT
+                }
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val newUrl = request?.url?.toString() ?: return false
+                        Log.d(TAG, "shouldOverrideUrlLoading: $newUrl")
+                        if (newUrl.contains("abyss.to") || newUrl.contains("abysscdn.com") || newUrl.contains("sssrr.org")) {
+                            return false
+                        }
+                        return false
+                    }
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                        super.onPageStarted(view, url, favicon)
+                        Log.d(TAG, "onPageStarted: $url")
+                    }
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        Log.d(TAG, "onPageFinished: $url")
+                        view?.evaluateJavascript(
+                            """
+                            (function() {
+                                var vid = document.querySelector('video');
+                                if (vid) {
+                                    vid.play();
+                                    vid.style.width = '100%';
+                                    vid.style.height = '100%';
+                                }
+                            })();
+                            """.trimIndent(), null
+                        )
+                    }
+                    override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                        Log.e(TAG, "WebView error: ${error?.description} for ${request?.url}")
+                    }
+                }
+                webChromeClient = object : WebChromeClient() {
+                    override fun onShowFileChooser(webView: WebView?, filePathCallback: ValueCallback<Array<Uri>>?, fileChooserParams: FileChooserParams?): Boolean {
+                        return super.onShowFileChooser(webView, filePathCallback, fileChooserParams)
+                    }
+                }
+                Log.d(TAG, "Loading abyss URL: $url")
+                loadUrl(url)
+            }
+        },
+        modifier = modifier
+    )
 }

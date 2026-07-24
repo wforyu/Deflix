@@ -174,6 +174,13 @@ object ScraperClient {
         return result
     }
 
+    private fun classifyCardText(text: String): String {
+        if (text.isBlank()) return ""
+        if (text.matches(Regex("^E\\d+.*", RegexOption.IGNORE_CASE))) return "episode"
+        if (text.contains(Regex("\\d{1,2}:\\d{2}(:\\d{2})?"))) return "duration"
+        return ""
+    }
+
     fun parseContentItems(container: org.jsoup.nodes.Element): List<ContentItem> {
         val items = mutableListOf<ContentItem>()
         val cards = container.select("div.col-6.col-lg-3")
@@ -184,12 +191,26 @@ object ScraperClient {
             val img = card.selectFirst("img.poster")
             val posterUrl = img?.attr("src") ?: ""
             val typeEl = card.selectFirst("span.type")
-            val typeText = typeEl?.text()?.trim() ?: ""
             val typeClass = typeEl?.classNames()?.firstOrNull { it != "type" } ?: ""
-            val episode = card.selectFirst("span.rate")?.text()?.trim()
-                ?: card.selectFirst("span.qua")?.text()?.trim() ?: ""
+            val typeText = typeEl?.text()?.trim() ?: ""
+            val rateText = card.selectFirst("span.rate")?.text()?.trim() ?: ""
+            val ratText = card.selectFirst("span.rat")?.text()?.trim() ?: ""
             val quality = card.selectFirst("span.titit span[style]")?.text()?.trim() ?: ""
-            val rating = card.selectFirst("span.rat")?.text()?.trim() ?: ""
+
+            var episode = ""
+            var duration = ""
+
+            if (classifyCardText(typeText) == "episode") {
+                episode = typeText
+            } else if (classifyCardText(typeText) == "duration") {
+                duration = typeText
+            }
+
+            if (classifyCardText(rateText) == "episode" && episode.isBlank()) {
+                episode = rateText
+            } else if (classifyCardText(rateText) == "duration" && duration.isBlank()) {
+                duration = rateText
+            }
 
             items.add(ContentItem(
                 title = title,
@@ -198,7 +219,8 @@ object ScraperClient {
                 type = typeClass.ifBlank { typeText },
                 episode = episode,
                 quality = quality,
-                rating = rating
+                duration = duration,
+                rating = ratText
             ))
         }
         return items
@@ -234,12 +256,26 @@ object ScraperClient {
             val img = card.selectFirst("img.poster")
             val posterUrl = img?.attr("src") ?: ""
             val typeEl = card.selectFirst("span.type")
-            val typeText = typeEl?.text()?.trim() ?: ""
             val typeClass = typeEl?.classNames()?.firstOrNull { it != "type" } ?: ""
-            val episode = card.selectFirst("span.rate")?.text()?.trim()
-                ?: card.selectFirst("span.qua")?.text()?.trim() ?: ""
-            val rating = card.selectFirst("span.rat")?.text()?.trim() ?: ""
+            val typeText = typeEl?.text()?.trim() ?: ""
+            val rateText = card.selectFirst("span.rate")?.text()?.trim() ?: ""
+            val ratText = card.selectFirst("span.rat")?.text()?.trim() ?: ""
             val quality = card.selectFirst("span.titit span[style]")?.text()?.trim() ?: ""
+
+            var episode = ""
+            var duration = ""
+
+            if (classifyCardText(typeText) == "episode") {
+                episode = typeText
+            } else if (classifyCardText(typeText) == "duration") {
+                duration = typeText
+            }
+
+            if (classifyCardText(rateText) == "episode" && episode.isBlank()) {
+                episode = rateText
+            } else if (classifyCardText(rateText) == "duration" && duration.isBlank()) {
+                duration = rateText
+            }
 
             items.add(ContentItem(
                 title = title,
@@ -248,7 +284,8 @@ object ScraperClient {
                 type = typeClass.ifBlank { typeText },
                 episode = episode,
                 quality = quality,
-                rating = rating
+                duration = duration,
+                rating = ratText
             ))
         }
 
@@ -256,13 +293,22 @@ object ScraperClient {
         val totalMatch = Regex("(\\d+)\\s*Hasil").find(resultText)
         val totalResults = totalMatch?.groupValues?.get(1) ?: ""
 
-        val paginationEl = doc.selectFirst("div.pagination-index")
         var totalPages = 1
-        if (paginationEl != null) {
-            val pageLinks = paginationEl.select("a, span.current")
-            for (el in pageLinks) {
-                val num = el.text().trim().toIntOrNull()
-                if (num != null && num > totalPages) totalPages = num
+        val paginationSelect = doc.selectFirst("ul.pagination select")
+        if (paginationSelect != null) {
+            val options = paginationSelect.select("option")
+            for (opt in options) {
+                val pageNum = opt.text().trim().toIntOrNull()
+                if (pageNum != null && pageNum > totalPages) totalPages = pageNum
+            }
+        } else {
+            val paginationEl = doc.selectFirst("div.pagination-index")
+            if (paginationEl != null) {
+                val pageLinks = paginationEl.select("a, span.current")
+                for (el in pageLinks) {
+                    val num = el.text().trim().toIntOrNull()
+                    if (num != null && num > totalPages) totalPages = num
+                }
             }
         }
 
@@ -280,8 +326,17 @@ object ScraperClient {
         val doc = Jsoup.parse(html)
 
         val titleEl = doc.selectFirst("div.infox h1")
-        val title = titleEl?.text()?.replace(Regex("^Nonton\\s+"), "")?.replace(Regex("\\s*\\[.*"), "")?.trim() ?: ""
+        val rawTitle = titleEl?.text() ?: ""
+        val title = rawTitle.replace(Regex("^Nonton\\s+"), "").replace(Regex("\\s*\\[.*"), "").trim()
         val altTitle = doc.selectFirst("span.alter")?.text()?.trim() ?: ""
+
+        val mediaType = when {
+            rawTitle.contains(Regex("Episode|Eps", RegexOption.IGNORE_CASE)) -> "tv"
+            rawTitle.contains(Regex("\\bMovie\\b", RegexOption.IGNORE_CASE)) -> "movie"
+            rawTitle.contains(Regex("\\bFilm\\b", RegexOption.IGNORE_CASE)) -> "movie"
+            doc.select("a.btn-svx").size <= 1 && doc.select("a.btn-svr").isEmpty() -> "movie"
+            else -> "tv"
+        }
         val synopsis = doc.selectFirst("div.sinopsis div.parsum")?.text()?.trim()
             ?: doc.select("div.sinopsis p").text().trim()
             ?: doc.selectFirst("div.mv-description")?.text()?.trim() ?: ""
@@ -297,7 +352,10 @@ object ScraperClient {
         var htmlMovieId = ""
         var htmlCat = ""
         var htmlTag = ""
-        val episodes = mutableListOf<Episode>()
+
+        val servers = mutableListOf<Server>()
+        val htmlEpisodes = mutableListOf<Episode>()
+        var epIndex = 0
         doc.select("a.btn-svx").forEach { el ->
             val onclick = el.attr("onclick")
             val text = el.text().trim()
@@ -309,17 +367,27 @@ object ScraperClient {
                         htmlCat = match.groupValues[2]
                         htmlTag = match.groupValues[3]
                     }
-                    episodes.add(Episode(
-                        number = text,
+                    servers.add(Server(name = text, id = text, serverType = match.groupValues[2]))
+                    epIndex++
+                    htmlEpisodes.add(Episode(
+                        number = "$epIndex",
                         title = text,
                         url = match.groupValues[1],
                         serverType = match.groupValues[2],
                         lang = match.groupValues[3],
-                        movieId = htmlMovieId,
+                        movieId = match.groupValues[1],
                         cat = match.groupValues[2],
                         tag = match.groupValues[3]
                     ))
                 }
+            }
+        }
+        doc.select("#server_lists a.btn-sv").forEach {
+            val name = it.text().trim()
+            val onclick = it.attr("onclick")
+            val serverTypeMatch = Regex("loadServer\\([^,]*,\\s*[^,]*,\\s*[^,]*,\\s*'([^']*)'").find(onclick)
+            if (servers.none { s -> s.name == name }) {
+                servers.add(Server(name = name, id = name, serverType = serverTypeMatch?.groupValues?.get(1) ?: ""))
             }
         }
 
@@ -329,15 +397,7 @@ object ScraperClient {
             tag = tokens.tag.ifBlank { htmlTag },
             cApiHost = tokens.cApiHost.ifBlank { "https://api.nonton.bid/c_api" }
         )
-        Log.d(TAG, "parseDetail: title='$title', ${episodes.size} HTML episodes, movieId=$htmlMovieId, tokens=$finalTokens")
-
-        val servers = mutableListOf<Server>()
-        doc.select("#server_lists a.btn-sv").forEach {
-            val name = it.text().trim()
-            val onclick = it.attr("onclick")
-            val serverTypeMatch = Regex("loadServer\\([^,]*,\\s*[^,]*,\\s*[^,]*,\\s*'([^']*)'").find(onclick)
-            servers.add(Server(name = name, id = name, serverType = serverTypeMatch?.groupValues?.get(1) ?: ""))
-        }
+        Log.d(TAG, "parseDetail: title='$title', mediaType=$mediaType, ${servers.size} servers, ${htmlEpisodes.size} htmlEpisodes, movieId=$htmlMovieId, tokens=$finalTokens")
 
         return DetailInfo(
             title = title,
@@ -346,9 +406,10 @@ object ScraperClient {
             posterUrl = posterUrl,
             backdropUrl = backdropUrl,
             genres = genres,
-            episodes = episodes,
+            episodes = htmlEpisodes,
             servers = servers,
-            tokens = finalTokens
+            tokens = finalTokens,
+            mediaType = mediaType
         )
     }
 
@@ -457,7 +518,8 @@ object ScraperClient {
         c: String,
         t: String,
         ver: String,
-        baseUrl: String
+        baseUrl: String,
+        context: Context? = null
     ): List<StreamSource> {
         Log.d(TAG, "getStreamUrlViaApi: epId=$episodeId, cat=$cat, tag=$tag, serverXid=$serverXid, c=$c, t=$t, ver=$ver")
         if (episodeId.isBlank() || cApiHost.isBlank()) {
@@ -509,24 +571,44 @@ object ScraperClient {
                             val streamUrl = videoObj.optString("hydrax_url", "")
                             Log.d(TAG, "getStreamUrlViaApi: hydrax_url=$streamUrl")
                             if (streamUrl.isNotBlank()) {
-                                val resolvedUrl = resolveAbyssUrl(streamUrl)
-                                val resLabel = "${res}p"
-                                sources.add(StreamSource(url = resolvedUrl, quality = resLabel, type = "hls"))
+                                val abyssHtml = try {
+                                    fetchHtml(streamUrl, referer = "https://abysscdn.com/")
+                                } catch (e: Exception) {
+                                    Log.e(TAG, "getStreamUrlViaApi abyss fetch failed: ${e.message}", e)
+                                    ""
+                                }
+                                if (abyssHtml.isNotBlank()) {
+                                    val resolved = StreamResolver.resolveAllQualities(abyssHtml, streamUrl)
+                                    if (resolved.isNotEmpty()) {
+                                        Log.d(TAG, "getStreamUrlViaApi: resolved ${resolved.size} qualities from player config")
+                                        for (r in resolved) {
+                                            sources.add(StreamSource(url = r.url, quality = r.quality, type = "mp4", referer = r.referer))
+                                        }
+                                    } else {
+                                        Log.d(TAG, "getStreamUrlViaApi: player config failed, trying datas blob")
+                                        val resolvedUrl = resolveAbyssUrl(streamUrl, context)
+                                        val resLabel = "${res}p"
+                                        sources.add(StreamSource(url = resolvedUrl, quality = resLabel, type = "hls"))
 
-                                for (altRes in listOf("1080", "720", "480")) {
-                                    if (altRes != res) {
-                                        val altUrl = "$cApiHost/video_hydrax.php?is_mob=0&is_uc=0&id=$episodeId&qua=$qua&res=$altRes&server_id=$serverXid&cat=$cat&tag=$tag&server_xid=$serverXid&c=$c&t=$t&ver=$ver"
-                                        val altJson = try { fetchJson(altUrl, referer = baseUrl) } catch (e: Exception) { "" }
-                                        if (altJson.isNotBlank()) {
-                                            val altObj = JSONObject(altJson)
-                                            val altStream = altObj.optString("hydrax_url", "")
-                                            if (altStream.isNotBlank() && altStream != streamUrl) {
-                                                val altResolved = resolveAbyssUrl(altStream)
-                                                Log.d(TAG, "getStreamUrlViaApi: alt quality ${altRes}p=$altResolved")
-                                                sources.add(StreamSource(url = altResolved, quality = "${altRes}p", type = "hls"))
+                                        for (altRes in listOf("1080", "720", "480")) {
+                                            if (altRes != res) {
+                                                val altUrl = "$cApiHost/video_hydrax.php?is_mob=0&is_uc=0&id=$episodeId&qua=$qua&res=$altRes&server_id=$serverXid&cat=$cat&tag=$tag&server_xid=$serverXid&c=$c&t=$t&ver=$ver"
+                                                val altJson = try { fetchJson(altUrl, referer = baseUrl) } catch (e: Exception) { "" }
+                                                if (altJson.isNotBlank()) {
+                                                    val altObj = JSONObject(altJson)
+                                                    val altStream = altObj.optString("hydrax_url", "")
+                                                    if (altStream.isNotBlank() && altStream != streamUrl) {
+                                                        val altResolved = resolveAbyssUrl(altStream, context)
+                                                        Log.d(TAG, "getStreamUrlViaApi: alt quality ${altRes}p=$altResolved")
+                                                        sources.add(StreamSource(url = altResolved, quality = "${altRes}p", type = "hls"))
+                                                    }
+                                                }
                                             }
                                         }
                                     }
+                                } else {
+                                    val resolvedUrl = resolveAbyssUrl(streamUrl, context)
+                                    sources.add(StreamSource(url = resolvedUrl, quality = "${res}p", type = "hls"))
                                 }
                             } else {
                                 Log.w(TAG, "getStreamUrlViaApi: hydrax_url is empty")
@@ -600,22 +682,10 @@ object ScraperClient {
         return sources
     }
 
-    private fun resolveAbyssUrl(url: String): String {
-        if (!url.contains("abysscdn.com") && !url.contains("abyss.to")) return url
-        return try {
-            val html = fetchHtml(url, referer = "https://abyss.to/")
-            if (html.isNotBlank()) {
-                val resolved = StreamResolver.resolveStreamUrlSync(html, url)
-                Log.d(TAG, "resolveAbyssUrl: $url -> ${resolved.take(150)}")
-                resolved
-            } else {
-                Log.w(TAG, "resolveAbyssUrl: empty HTML for $url")
-                url
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "resolveAbyssUrl failed: ${e.message}", e)
-            url
-        }
+    private fun resolveAbyssUrl(url: String, context: Context? = null): String {
+        if (!url.contains("abysscdn.com") && !url.contains("abyss.to") && !url.contains("abyssplayer.com")) return url
+        val slug = Regex("""[?&]v=([A-Za-z0-9_\-]+)""").find(url)?.groupValues?.get(1) ?: ""
+        return if (slug.isNotBlank()) "https://abyssplayer.com/$slug" else url
     }
 
     fun getStreamUrl(baseUrl: String, episodeId: String, serverType: String = "", lang: String = "ind"): String {

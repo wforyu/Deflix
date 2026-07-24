@@ -3,6 +3,9 @@ package com.deflix.app.ui.home
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,6 +13,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -21,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -37,6 +45,7 @@ import com.deflix.app.data.remote.ScraperClient
 import com.deflix.app.ui.navigation.Screen
 import com.deflix.app.ui.theme.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -134,11 +143,27 @@ fun HomeScreen(navController: NavController) {
                 }
             }
         } else {
+            val heroItems = remember(sections) {
+                sections.values.flatten().take(5)
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
             ) {
+                // Hero Carousel
+                if (heroItems.isNotEmpty()) {
+                    item {
+                        HeroCarousel(
+                            items = heroItems,
+                            onItemClick = { item ->
+                                navController.navigate(Screen.Detail.createRoute(item.detailUrl))
+                            }
+                        )
+                    }
+                }
+
                 // Continue Watching Section
                 if (watchHistory.isNotEmpty()) {
                     item {
@@ -170,18 +195,18 @@ fun HomeScreen(navController: NavController) {
                             title = title,
                             onSeeAll = {
                                 val filterType = when {
-                                    title.contains("Movie") -> "media_type"
-                                    title.contains("Serie") -> "media_type"
+                                    title.contains("Movie", ignoreCase = true) -> "media_type"
+                                    title.contains("Serie", ignoreCase = true) -> "media_type"
+                                    title.contains("Film", ignoreCase = true) -> "media_type"
                                     else -> ""
                                 }
                                 val filterValue = when {
-                                    title.contains("Movie") -> "movie"
-                                    title.contains("Serie") -> "tv"
+                                    title.contains("Movie", ignoreCase = true) -> "movie"
+                                    title.contains("Serie", ignoreCase = true) -> "tv"
+                                    title.contains("Film", ignoreCase = true) -> "movie"
                                     else -> ""
                                 }
-                                if (filterType.isNotEmpty()) {
-                                    navController.navigate(Screen.All.createRoute(filterType, filterValue))
-                                }
+                                navController.navigate(Screen.All.createRoute(filterType.ifBlank { "none" }, filterValue.ifBlank { "none" }))
                             }
                         )
                     }
@@ -222,6 +247,244 @@ fun SectionHeader(title: String, onSeeAll: (() -> Unit)? = null) {
         if (onSeeAll != null) {
             TextButton(onClick = onSeeAll) {
                 Text("Lihat Semua", color = Red500, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun HeroCarousel(
+    items: List<ContentItem>,
+    onItemClick: (ContentItem) -> Unit
+) {
+    if (items.isEmpty()) return
+
+    val pagerState = rememberPagerState(pageCount = { items.size })
+
+    LaunchedEffect(pagerState) {
+        while (true) {
+            delay(4000)
+            val nextPage = (pagerState.currentPage + 1) % items.size
+            pagerState.animateScrollToPage(
+                page = nextPage,
+                animationSpec = tween(durationMillis = 600)
+            )
+        }
+    }
+
+    val currentItem by remember {
+        derivedStateOf {
+            if (items.isNotEmpty()) items[pagerState.currentPage] else null
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(520.dp)
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize()
+        ) { pageIndex ->
+            val item = items[pageIndex]
+            val pageOffset = (
+                (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
+            ).coerceIn(-1f, 1f)
+
+            val scale = 1f - (kotlin.math.abs(pageOffset) * 0.15f)
+            val alpha = 1f - (kotlin.math.abs(pageOffset) * 0.5f)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        this.alpha = alpha
+                    }
+            ) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(item.posterUrl)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        // Bottom gradient overlay
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.Transparent,
+                            DarkBackground.copy(alpha = 0.5f),
+                            DarkBackground
+                        ),
+                        startY = 0f,
+                        endY = Float.POSITIVE_INFINITY
+                    )
+                )
+        )
+
+        // Info overlay
+        currentItem?.let { item ->
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(horizontal = 20.dp, vertical = 28.dp)
+                    .fillMaxWidth()
+            ) {
+                if (item.type.isNotBlank()) {
+                    Text(
+                        text = if (item.type == "Movie") "Film" else "Series",
+                        color = OnSurfaceVariant,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+
+                Text(
+                    text = item.title,
+                    color = White,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 32.sp
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.episode.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .background(Red500, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = item.episode,
+                                color = White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    if (item.duration.isNotBlank()) {
+                        Text(
+                            text = item.duration,
+                            color = OnSurfaceVariant,
+                            fontSize = 13.sp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    if (item.rating.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFFE2A428), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = item.rating,
+                                color = White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    if (item.quality.isNotBlank()) {
+                        Text(
+                            text = item.quality,
+                            color = OnSurfaceVariant,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = { onItemClick(item) },
+                        colors = ButtonDefaults.buttonColors(containerColor = White),
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = Black,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            "Putar",
+                            color = Black,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { onItemClick(item) },
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0x66FFFFFF)),
+                        shape = RoundedCornerShape(6.dp),
+                        border = null,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Info,
+                            contentDescription = null,
+                            tint = White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            "Info",
+                            color = White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        // Page indicators
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            repeat(items.size) { index ->
+                val isSelected = pagerState.currentPage == index
+                val width by animateFloatAsState(
+                    targetValue = if (isSelected) 20f else 6f,
+                    animationSpec = tween(300),
+                    label = "indicator"
+                )
+                Box(
+                    modifier = Modifier
+                        .height(6.dp)
+                        .width(width.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isSelected) Red500 else Color(0x88FFFFFF)
+                        )
+                )
             }
         }
     }
@@ -324,7 +587,7 @@ fun ContentCard(item: ContentItem, onClick: () -> Unit) {
             if (item.episode.isNotBlank()) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
+                        .align(Alignment.TopStart)
                         .padding(6.dp)
                         .background(Red500, RoundedCornerShape(4.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -332,10 +595,21 @@ fun ContentCard(item: ContentItem, onClick: () -> Unit) {
                     Text(item.episode, color = White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            if (item.rating.isNotBlank()) {
+            if (item.duration.isNotBlank()) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .background(Color(0x99000000), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(item.duration, color = White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (item.rating.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(if (item.episode.isNotBlank()) Alignment.TopEnd else Alignment.TopStart)
                         .padding(6.dp)
                         .background(Color(0xFFE2A428), RoundedCornerShape(4.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -413,7 +687,7 @@ fun ContentListItem(item: ContentItem, onClick: () -> Unit) {
             )
             if (item.type.isNotBlank()) {
                 Text(
-                    text = item.type,
+                    text = if (item.type == "Movie") "Film" else "Series",
                     color = Red500,
                     fontSize = 12.sp
                 )
@@ -421,6 +695,13 @@ fun ContentListItem(item: ContentItem, onClick: () -> Unit) {
             if (item.episode.isNotBlank()) {
                 Text(
                     text = item.episode,
+                    color = OnSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+            if (item.duration.isNotBlank()) {
+                Text(
+                    text = item.duration,
                     color = OnSurfaceVariant,
                     fontSize = 12.sp
                 )
@@ -442,21 +723,22 @@ fun AllScreen(filterType: String, filterValue: String, navController: NavControl
     val context = LocalContext.current
     val prefs = remember { PreferencesManager(context) }
     val scope = rememberCoroutineScope()
-    var items by remember { mutableStateOf<List<ContentItem>>(emptyList()) }
+    var allItems by remember { mutableStateOf<List<ContentItem>>(emptyList()) }
     var currentPage by remember { mutableIntStateOf(1) }
     var totalPages by remember { mutableIntStateOf(1) }
     var totalResults by remember { mutableStateOf("") }
-    var isLoading by remember { mutableStateOf(true) }
+    var isLoadingMore by remember { mutableStateOf(false) }
+    var isInitialLoading by remember { mutableStateOf(true) }
+    val listState = rememberLazyListState()
 
-    LaunchedEffect(currentPage) {
+    LaunchedEffect(Unit) {
         scope.launch {
-            isLoading = true
             try {
                 val baseUrl = prefs.getBaseUrl()
                 val result = withContext(Dispatchers.IO) {
                     ScraperClient.parseAll(
                         baseUrl = baseUrl,
-                        page = currentPage,
+                        page = 1,
                         genre = if (filterType == "genre") filterValue else "",
                         country = if (filterType == "country") filterValue else "",
                         year = if (filterType == "year") filterValue else "",
@@ -465,13 +747,46 @@ fun AllScreen(filterType: String, filterValue: String, navController: NavControl
                         query = if (filterType == "q") filterValue else ""
                     )
                 }
-                items = result.items
+                allItems = result.items
                 totalPages = result.totalPages
                 totalResults = result.totalResults
+                currentPage = 1
             } catch (e: Exception) {
                 e.printStackTrace()
             }
-            isLoading = false
+            isInitialLoading = false
+        }
+    }
+
+    LaunchedEffect(listState) {
+        while (true) {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val totalItemCount = listState.layoutInfo.totalItemsCount
+            if (lastVisible >= totalItemCount - 5 && !isLoadingMore && currentPage < totalPages && !isInitialLoading) {
+                isLoadingMore = true
+                val nextPage = currentPage + 1
+                try {
+                    val baseUrl = prefs.getBaseUrl()
+                    val result = withContext(Dispatchers.IO) {
+                        ScraperClient.parseAll(
+                            baseUrl = baseUrl,
+                            page = nextPage,
+                            genre = if (filterType == "genre") filterValue else "",
+                            country = if (filterType == "country") filterValue else "",
+                            year = if (filterType == "year") filterValue else "",
+                            mediaType = if (filterType == "media_type") filterValue else "",
+                            status = if (filterType == "status") filterValue else "",
+                            query = if (filterType == "q") filterValue else ""
+                        )
+                    }
+                    allItems = allItems + result.items
+                    currentPage = nextPage
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+                isLoadingMore = false
+            }
+            kotlinx.coroutines.delay(300)
         }
     }
 
@@ -481,7 +796,7 @@ fun AllScreen(filterType: String, filterValue: String, navController: NavControl
         "year" -> filterValue
         "media_type" -> if (filterValue == "movie") "Movies" else "Series"
         "status" -> filterValue.replaceFirstChar { it.uppercase() }
-        "q" -> "Hasil: $filterValue"
+        "q" -> filterValue
         else -> "Semua"
     }
 
@@ -508,42 +823,43 @@ fun AllScreen(filterType: String, filterValue: String, navController: NavControl
                     fontSize = 13.sp
                 )
             }
-            if (isLoading) {
+            if (isInitialLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Red500)
                 }
             } else {
-                LazyColumn {
-                    items(items) { item ->
+                LazyColumn(state = listState) {
+                    itemsIndexed(allItems) { index, item ->
                         ContentListItem(item = item, onClick = {
                             navController.navigate(Screen.Detail.createRoute(item.detailUrl))
                         })
                     }
-                    if (totalPages > 1) {
+                    if (isLoadingMore) {
                         item {
-                            Row(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(16.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                                contentAlignment = Alignment.Center
                             ) {
-                                if (currentPage > 1) {
-                                    IconButton(onClick = { currentPage-- }) {
-                                        Icon(Icons.Default.ChevronLeft, "Prev", tint = Red500)
-                                    }
-                                }
-                                Text(
-                                    "$currentPage / $totalPages",
-                                    color = OnSurface,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                CircularProgressIndicator(
+                                    color = Red500,
+                                    modifier = Modifier.size(32.dp),
+                                    strokeWidth = 3.dp
                                 )
-                                if (currentPage < totalPages) {
-                                    IconButton(onClick = { currentPage++ }) {
-                                        Icon(Icons.Default.ChevronRight, "Next", tint = Red500)
-                                    }
-                                }
                             }
+                        }
+                    }
+                    if (allItems.isNotEmpty() && !isLoadingMore && currentPage >= totalPages) {
+                        item {
+                            Text(
+                                text = "Semua ${allItems.size} item sudah dimuat",
+                                color = OnSurfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                fontSize = 12.sp
+                            )
                         }
                     }
                 }
